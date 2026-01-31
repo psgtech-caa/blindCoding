@@ -1,0 +1,186 @@
+// Prisma Schema for Blind Coding Contest Platform
+// Database: SQLite (for college events) or PostgreSQL (for large events)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// Contest Model - Stores all contest information
+model Contest {
+  id                  String        @id @default(cuid())
+  name                String
+  description         String?
+  startTime           DateTime
+  endTime             DateTime
+  blindMode           BlindMode     @default(FOG_OF_CODE)
+  rollNumberPattern   String        @default("^[0-9]{2}[A-Z]{3}[0-9]{3}$") // e.g., 23MCA045
+  showLeaderboard     Boolean       @default(false) // Hidden during contest
+  leaderboardUnlocked Boolean       @default(false)
+  isActive            Boolean       @default(true)
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  // Blind mode specific settings
+  fogVisibleLines     Int           @default(5)  // For Fog of Code mode
+  vanishTimeSeconds   Int           @default(30) // For Vanishing Code mode
+
+  problems            Problem[]
+  participants        Participant[]
+
+  @@index([startTime, endTime])
+}
+
+// Problem Model - Contest problems
+model Problem {
+  id          String     @id @default(cuid())
+  contestId   String
+  title       String
+  statement   String     // Problem description (markdown supported)
+  difficulty  Difficulty @default(MEDIUM)
+  order       Int        @default(0) // Display order in contest
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  contest     Contest    @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  testCases   TestCase[]
+  submissions Submission[]
+
+  @@index([contestId])
+}
+
+// TestCase Model - Test cases for problems
+model TestCase {
+  id             String       @id @default(cuid())
+  problemId      String
+  input          String       // Input data
+  expectedOutput String       // Expected output
+  weight         Int          @default(10) // Points for this test case
+  difficulty     TestDifficulty @default(MEDIUM)
+  isHidden       Boolean      @default(false) // Hidden test cases
+  timeLimit      Int          @default(5000) // Time limit in milliseconds
+  memoryLimit    Int          @default(256)  // Memory limit in MB
+  createdAt      DateTime     @default(now())
+
+  problem        Problem      @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@index([problemId])
+}
+
+// Participant Model - Contest participants (roll number based)
+model Participant {
+  id              String       @id @default(cuid())
+  rollNumber      String
+  contestId       String
+  joinedAt        DateTime     @default(now())
+  lastActiveAt    DateTime     @default(now())
+  
+  // Best submission tracking
+  bestScore       Int          @default(0)
+  bestTestsPassed Int          @default(0)
+  bestSubmissionTime DateTime?
+  
+  // Manual evaluation scores (applied after contest)
+  manualLogicScore      Int?    // Max 20
+  manualStructureScore  Int?    // Max 10
+  manualEdgeCaseScore   Int?    // Max 10
+
+  contest         Contest      @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  submissions     Submission[]
+  autoSaves       AutoSave[]
+
+  @@unique([rollNumber, contestId]) // One roll number per contest
+  @@index([contestId])
+  @@index([rollNumber])
+}
+
+// Submission Model - Code submissions
+model Submission {
+  id              String     @id @default(cuid())
+  participantId   String
+  problemId       String
+  code            String
+  language        Language
+  
+  // Execution results
+  compiled        Boolean    @default(false)
+  runtimeError    Boolean    @default(false)
+  timeout         Boolean    @default(false)
+  testsPassed     Int        @default(0)
+  totalTests      Int        @default(0)
+  
+  // Scoring
+  autoScore       Int        @default(0)  // Max 60 points
+  penalties       String     @default("[]") // JSON array of penalty types
+  totalPenalty    Int        @default(0)
+  finalScore      Int        @default(0)  // autoScore - totalPenalty
+  
+  // Execution details
+  executionTime   Int?       // in milliseconds
+  memoryUsed      Int?       // in KB
+  output          String?    // Actual output
+  errorMessage    String?    // Error message if any
+  
+  createdAt       DateTime   @default(now())
+  isBest          Boolean    @default(false) // Marks best submission
+
+  participant     Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  problem         Problem     @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@index([participantId])
+  @@index([problemId])
+  @@index([createdAt])
+}
+
+// AutoSave Model - Periodic code auto-saves
+model AutoSave {
+  id            String     @id @default(cuid())
+  participantId String
+  problemId     String
+  code          String
+  language      Language
+  savedAt       DateTime   @default(now())
+
+  participant   Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+
+  @@unique([participantId, problemId])
+  @@index([participantId])
+}
+
+// Admin Model - Simple admin authentication
+model Admin {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  passwordHash String   // Hashed password
+  createdAt    DateTime @default(now())
+}
+
+// Enums
+enum BlindMode {
+  FOG_OF_CODE      // Only current function or last N lines visible
+  ECHO             // No compiler/runtime error messages
+  VANISHING_CODE   // Code lines disappear after fixed time
+}
+
+enum Difficulty {
+  EASY
+  MEDIUM
+  HARD
+}
+
+enum TestDifficulty {
+  EASY
+  MEDIUM
+  EDGE
+}
+
+enum Language {
+  C
+  CPP
+  JAVA
+  PYTHON
+}
